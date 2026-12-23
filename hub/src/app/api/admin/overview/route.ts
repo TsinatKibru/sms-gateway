@@ -8,6 +8,14 @@ export async function GET(req: NextRequest) {
   }
 
   const pool = getPool();
+  await pool.query(
+    `UPDATE sms_jobs
+     SET status = 'EXPIRED'
+     WHERE status = 'QUEUED'
+       AND expires_at IS NOT NULL
+       AND expires_at <= NOW()`
+  );
+
   const [projectsRes, devicesRes, jobsRes, dailyRes] = await Promise.all([
     pool.query(
       `SELECT id, name, api_key_prefix, daily_quota, is_active, created_at
