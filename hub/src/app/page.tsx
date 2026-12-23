@@ -76,7 +76,9 @@ function getDevicePresence(device: DeviceRow | null): {
 
 export default function HomePage() {
   const [tab, setTab] = useState<TabId>("overview");
-  const [adminSecret, setAdminSecret] = useState("");
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
+  const [oidcConfigured, setOidcConfigured] = useState<boolean>(true);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [unlocked, setUnlocked] = useState(false);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
@@ -121,24 +123,42 @@ export default function HomePage() {
       .then((r) => setHealthOk(r.ok))
       .catch(() => setHealthOk(false));
 
-    const saved = sessionStorage.getItem("sms_hub_admin_secret");
-    if (saved) {
-      setAdminSecret(saved);
-      void loadOverview(saved);
+    const authError = new URLSearchParams(window.location.search).get("authError");
+    if (authError) {
+      setStatusMsg(`Sign-in failed: ${authError.replaceAll("_", " ")}`);
+      window.history.replaceState({}, "", "/");
     }
+
+    fetch("/api/auth/me")
+      .then(async (r) => {
+        const data = (await r.json()) as {
+          authenticated?: boolean;
+          email?: string;
+          oidcConfigured?: boolean;
+        };
+        setOidcConfigured(Boolean(data.oidcConfigured));
+        if (r.ok && data.authenticated && data.email) {
+          setAdminEmail(data.email);
+          await loadOverview();
+        }
+      })
+      .catch(() => {
+        // Unauthenticated
+      })
+      .finally(() => {
+        setAuthChecking(false);
+      });
   }, []);
 
   useEffect(() => {
-    if (!directJob?.id || !adminSecret.trim()) return;
+    if (!directJob?.id || !unlocked) return;
     let active = true;
     const deadline = Date.now() + 15_000;
     let timer: ReturnType<typeof setTimeout>;
 
     const poll = async () => {
       try {
-        const res = await fetch(`/api/admin/test-sms/${directJob.id}`, {
-          headers: { "x-admin-secret": adminSecret.trim() },
-        });
+        const res = await fetch(`/api/admin/test-sms/${directJob.id}`);
         const data = await res.json();
         if (!active) return;
         if (!res.ok) {
@@ -170,20 +190,16 @@ export default function HomePage() {
       active = false;
       clearTimeout(timer);
     };
-  }, [directJob?.id, adminSecret]);
+  }, [directJob?.id, unlocked]);
 
-  async function loadOverview(secret = adminSecret) {
-    if (!secret.trim()) return;
+  async function loadOverview() {
     setStatusMsg("Syncing gateway state...");
-    const res = await fetch("/api/admin/overview", {
-      headers: { "x-admin-secret": secret.trim() },
-    });
+    const res = await fetch("/api/admin/overview");
     if (!res.ok) {
       setUnlocked(false);
-      setStatusMsg(`Auth failed (${res.status}). Check ADMIN_SECRET.`);
+      setStatusMsg(`Session expired or unauthorized (${res.status}). Sign in again.`);
       return;
     }
-    sessionStorage.setItem("sms_hub_admin_secret", secret.trim());
     const data = await res.json();
     setProjects(data.projects ?? []);
     if (!directProjectId && data.projects?.length) {
@@ -194,6 +210,17 @@ export default function HomePage() {
     setDailyCounts(data.dailyCounts ?? []);
     setUnlocked(true);
     setStatusMsg("");
+  }
+
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setUnlocked(false);
+    setAdminEmail(null);
+    setProjects([]);
+    setDevices([]);
+    setJobs([]);
+    setDailyCounts([]);
+    setStatusMsg("Signed out.");
   }
 
   async function copySecret(value: string, which: "api" | "device") {
@@ -216,10 +243,7 @@ export default function HomePage() {
     if (!newProjectName.trim()) return;
     const res = await fetch("/api/admin/projects", {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-admin-secret": adminSecret.trim(),
-      },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: newProjectName.trim() }),
     });
     const data = await res.json();
@@ -238,10 +262,7 @@ export default function HomePage() {
     if (!newDeviceName.trim()) return;
     const res = await fetch("/api/admin/devices", {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-admin-secret": adminSecret.trim(),
-      },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: newDeviceName.trim() }),
     });
     const data = await res.json();
@@ -293,10 +314,7 @@ export default function HomePage() {
     try {
       const res = await fetch("/api/admin/test-sms", {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-admin-secret": adminSecret.trim(),
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           projectId: directProjectId,
           ...(directDeviceId ? { deviceId: directDeviceId } : {}),
@@ -394,6 +412,52 @@ export default function HomePage() {
     return "pill";
   }
 
+  if (authChecking) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="logo">
+            <IconSend width={18} height={18} />
+          </div>
+          <h1>SMS Gateway</h1>
+          <p>Checking session…</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!unlocked) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="logo">
+            <IconSend width={18} height={18} />
+          </div>
+          <h1>SMS Gateway</h1>
+          <p>
+            {oidcConfigured
+              ? "Sign in with an allowlisted Google account to manage devices, API keys, and SMS queues."
+              : "Google OIDC is not configured on this server."}
+          </p>
+          {statusMsg && (
+            <div className="banner" style={{ width: "100%", marginBottom: 0 }}>
+              {statusMsg}
+            </div>
+          )}
+          {oidcConfigured && (
+            <a
+              className="btn primary"
+              href="/api/auth/login"
+              style={{ width: "100%", textDecoration: "none", marginTop: "4px" }}
+            >
+              Sign in with Google
+            </a>
+          )}
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -457,28 +521,21 @@ export default function HomePage() {
               {healthOk === null ? "Checking DB..." : healthOk ? "DB connected" : "DB offline"}
             </div>
 
-            <form
-              style={{ display: "flex", gap: "8px", alignItems: "center" }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                void loadOverview();
-              }}
-            >
-              <label htmlFor="admin-secret-input" className="sr-only">
-                Admin secret
-              </label>
-              <input
-                id="admin-secret-input"
-                className="input"
-                type="password"
-                placeholder="ADMIN_SECRET"
-                value={adminSecret}
-                onChange={(e) => setAdminSecret(e.target.value)}
-              />
-              <button className="btn primary" type="submit">
-                {unlocked ? "Refresh" : "Unlock"}
-              </button>
-            </form>
+            {unlocked ? (
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                {adminEmail && <span className="sub">{adminEmail}</span>}
+                <button className="btn" type="button" onClick={() => void loadOverview()}>
+                  Refresh
+                </button>
+                <button className="btn" type="button" onClick={() => void signOut()}>
+                  Sign out
+                </button>
+              </div>
+            ) : (
+              <a className="btn primary" href="/api/auth/login" style={{ textDecoration: "none" }}>
+                Sign in with Google
+              </a>
+            )}
           </div>
         </header>
 
@@ -491,9 +548,18 @@ export default function HomePage() {
                 <span className="amber-dot" />
                 <div>
                   <h2>SMS Gateway Console Locked</h2>
-                  <p>Enter your ADMIN_SECRET in the top bar to inspect devices, quotas, and live SMS traffic.</p>
+                  <p>
+                    {oidcConfigured
+                      ? "Sign in with an allowlisted Google account to inspect devices, quotas, and live SMS traffic."
+                      : "Google OIDC is not configured yet. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_ALLOWED_EMAILS, and SESSION_SECRET on Vercel."}
+                  </p>
                 </div>
               </div>
+              {oidcConfigured && (
+                <a className="btn primary" href="/api/auth/login" style={{ textDecoration: "none" }}>
+                  Sign in with Google
+                </a>
+              )}
             </div>
           ) : (
             <>

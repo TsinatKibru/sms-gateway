@@ -16,7 +16,10 @@ class GatewayFirebaseService : FirebaseMessagingService() {
         val prefs = Prefs(applicationContext)
         if (!prefs.gatewayEnabled) return
         if (message.data["type"] == "NEW_SMS_JOB") {
-            PollWorker.enqueueImmediate(applicationContext)
+            val summary = JobRunner.claimAndSendLoop(applicationContext)
+            if (summary.message.startsWith("Claim error")) {
+                PollWorker.enqueueImmediate(applicationContext)
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
 import { getPool } from "@/db/pool";
 import { sha256Hex } from "./crypto";
+import { getSessionFromRequest } from "./session";
 
 export interface AuthenticatedProject {
   id: string;
@@ -62,6 +63,12 @@ export async function authenticateDevice(
 }
 
 export function authenticateAdmin(req: NextRequest): boolean {
+  // Primary: HttpOnly signed OIDC session cookie
+  if (getSessionFromRequest(req)) {
+    return true;
+  }
+
+  // Migration/CLI fallback: ADMIN_SECRET header
   const expected = process.env.ADMIN_SECRET?.trim();
   if (!expected) return false;
   const provided = (req.headers.get("x-admin-secret") ?? extractBearer(req))?.trim();
