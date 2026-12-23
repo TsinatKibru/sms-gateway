@@ -14,9 +14,14 @@ class GatewayFirebaseService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val prefs = Prefs(applicationContext)
+        android.util.Log.i(
+            "SmsGatewayFCM",
+            "onMessageReceived data=${message.data} enabled=${prefs.gatewayEnabled} configured=${prefs.isConfigured()}"
+        )
         if (!prefs.gatewayEnabled) return
         if (message.data["type"] == "NEW_SMS_JOB") {
             val summary = JobRunner.claimAndSendLoop(applicationContext)
+            android.util.Log.i("SmsGatewayFCM", "claimAndSendLoop: $summary")
             if (summary.message.startsWith("Claim error")) {
                 PollWorker.enqueueImmediate(applicationContext)
             }
