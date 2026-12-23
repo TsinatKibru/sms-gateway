@@ -1,0 +1,13 @@
+.env
+.env.local
+.vercel/
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+local.properties
+hub/.next/
+hub/node_modules/
+android/.gradle/
+android/build/
+android/app/build/

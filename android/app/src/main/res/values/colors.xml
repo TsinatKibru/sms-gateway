@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#F5F8F6</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_alt">#F3F8F6</color>
+    <color name="border">#E5EEEB</color>
+    <color name="ink">#142F31</color>
+    <color name="muted">#718487</color>
+    <color name="teal">#087E78</color>
+    <color name="teal_dark">#124B4E</color>
+    <color name="teal_text">#FFFFFF</color>
+    <color name="mint">#DFF3EF</color>
+    <color name="amber">#A76508</color>
+    <color name="red">#B83C38</color>
+</resources>
