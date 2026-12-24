@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   isAllowedAdminEmail,
   isOidcConfigured,
+  OAUTH_PKCE_COOKIE_NAME,
   OAUTH_STATE_COOKIE_NAME,
   setSessionCookie,
 } from "@/lib/session";
@@ -14,8 +15,9 @@ export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const state = req.nextUrl.searchParams.get("state");
   const expectedState = req.cookies.get(OAUTH_STATE_COOKIE_NAME)?.value;
+  const codeVerifier = req.cookies.get(OAUTH_PKCE_COOKIE_NAME)?.value;
 
-  if (!code || !state || !expectedState || state !== expectedState) {
+  if (!code || !state || !expectedState || !codeVerifier || state !== expectedState) {
     return NextResponse.redirect(`${req.nextUrl.origin}/?authError=invalid_state`);
   }
 
@@ -29,6 +31,7 @@ export async function GET(req: NextRequest) {
       client_secret: process.env.GOOGLE_CLIENT_SECRET!.trim(),
       redirect_uri: redirectUri,
       grant_type: "authorization_code",
+      code_verifier: codeVerifier,
     }),
   });
 
@@ -55,6 +58,7 @@ export async function GET(req: NextRequest) {
 
   const res = NextResponse.redirect(`${req.nextUrl.origin}/`);
   res.cookies.delete(OAUTH_STATE_COOKIE_NAME);
+  res.cookies.delete(OAUTH_PKCE_COOKIE_NAME);
   setSessionCookie(res, profile.email);
   return res;
 }

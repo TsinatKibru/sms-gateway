@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 export const SESSION_COOKIE_NAME = "sms_hub_session";
 export const OAUTH_STATE_COOKIE_NAME = "sms_hub_oauth_state";
+export const OAUTH_PKCE_COOKIE_NAME = "sms_hub_oauth_pkce";
 const SESSION_TTL_SECONDS = 60 * 60 * 24; // 24 hours
 
 export interface AdminSession {
@@ -11,7 +12,7 @@ export interface AdminSession {
 }
 
 function getSigningSecret(): string | null {
-  const secret = (process.env.SESSION_SECRET ?? process.env.ADMIN_SECRET)?.trim();
+  const secret = process.env.SESSION_SECRET?.trim();
   return secret && secret.length > 0 ? secret : null;
 }
 

@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
 import { getPool } from "@/db/pool";
 import { sha256Hex } from "./crypto";
-import { getSessionFromRequest } from "./session";
+import { getSessionFromRequest, isOidcConfigured } from "./session";
 
 export interface AuthenticatedProject {
   id: string;
@@ -68,7 +68,11 @@ export function authenticateAdmin(req: NextRequest): boolean {
     return true;
   }
 
-  // Migration/CLI fallback: ADMIN_SECRET header
+  // Only allow ADMIN_SECRET fallback when OIDC is not configured (local dev)
+  if (isOidcConfigured()) {
+    return false;
+  }
+
   const expected = process.env.ADMIN_SECRET?.trim();
   if (!expected) return false;
   const provided = (req.headers.get("x-admin-secret") ?? extractBearer(req))?.trim();
