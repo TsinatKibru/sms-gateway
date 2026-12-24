@@ -891,50 +891,73 @@ select {
   }
 }
 
-/* Console refinement: denser navigation, quieter surfaces, and clearer focus. */
-.sidebar {
-  width: 256px;
-  background: #111714;
-  border-right-color: #26312b;
-  color: #eef5f0;
+/* Single-column console layout without sidebar or decorative drop shadows. */
+.shell {
+  flex-direction: column;
 }
 
-.brand strong {
-  color: #f3f7f4;
+.topbar {
+  min-height: 64px;
+  box-shadow: none;
 }
 
-.brand small,
-.navlabel,
-.device-mini small {
-  color: #94a39a;
+.topbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+.brand-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-inline .logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+.brand-inline strong {
+  font-family: var(--font-display), sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  color: var(--ink);
+}
+
+.nav {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nav::-webkit-scrollbar {
+  display: none;
 }
 
 .nav button {
-  min-height: 42px;
-  color: #a9b5ad;
+  min-height: 38px;
+  color: var(--muted);
   border-radius: 8px;
   transition: background-color 150ms ease, color 150ms ease;
 }
 
 .nav button:hover {
-  color: #f3f7f4;
-  background: #1c2620;
+  color: var(--ink);
+  background: var(--surface-alt);
 }
 
 .nav button.active {
-  color: #65d8a3;
-  background: #183329;
-  box-shadow: inset 2px 0 #3ecf8e;
-}
-
-.device-mini {
-  background: #18211b;
-  border-color: #29362e;
-}
-
-.topbar {
-  min-height: 64px;
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--border) 60%, transparent);
+  color: var(--teal);
+  background: var(--mint);
+  box-shadow: none;
 }
 
 .connection {
@@ -946,12 +969,12 @@ select {
 }
 
 .content {
-  max-width: 1380px;
-  padding-top: 34px;
+  max-width: 1280px;
+  padding-top: 28px;
 }
 
 .headingrow {
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 
 .eyebrow {
@@ -960,18 +983,19 @@ select {
 }
 
 .h1 {
-  font-size: 29px;
-  letter-spacing: -0.9px;
+  font-size: 28px;
+  letter-spacing: -0.8px;
 }
 
 .status-strip,
 .stat,
 .panel {
-  box-shadow: 0 1px 2px rgb(14 31 25 / 3%), 0 5px 16px rgb(14 31 25 / 2%);
+  box-shadow: none;
 }
 
 .status-strip {
-  border-left-width: 3px;
+  border-color: var(--border);
+  border-left-width: 1px;
   border-radius: 12px;
   padding: 15px 18px;
 }
@@ -981,7 +1005,7 @@ select {
 .status-strip-main > .red-dot {
   width: 9px;
   height: 9px;
-  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: none;
 }
 
 .stats {
@@ -996,12 +1020,26 @@ select {
 }
 
 .stat::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  background: var(--teal);
-  opacity: 0.6;
+  display: none;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 14px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .stathead {
@@ -1077,16 +1115,15 @@ select {
 }
 
 .btn {
-  transition: transform 120ms ease, filter 120ms ease, box-shadow 120ms ease;
+  transition: filter 120ms ease;
 }
 
 .btn.primary {
-  box-shadow: 0 1px 2px rgb(8 126 120 / 18%);
+  box-shadow: none;
 }
 
 .btn:hover {
-  filter: brightness(0.98);
-  transform: translateY(-1px);
+  filter: brightness(0.97);
 }
 
 .input:focus,
@@ -1097,27 +1134,27 @@ select {
 }
 
 @media (max-width: 720px) {
-  .sidebar {
-    width: 100%;
-    padding: 11px 14px 10px;
-  }
-
-  .brand {
-    padding: 0 3px 9px;
-  }
-
   .topbar {
     position: static;
-    padding-block: 10px;
+    padding-block: 12px;
+  }
+
+  .topbar-left {
+    width: 100%;
+    gap: 10px;
+  }
+
+  .nav {
+    width: 100%;
   }
 
   .content {
-    padding-top: 22px;
+    padding-top: 20px;
     padding-bottom: 32px;
   }
 
   .h1 {
-    font-size: 25px;
+    font-size: 24px;
   }
 
   .stats {

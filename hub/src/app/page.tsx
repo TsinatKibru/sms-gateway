@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { upload } from "@vercel/blob/client";
 import {
   IconAlert,
   IconActivity,
@@ -53,6 +54,16 @@ interface DailyCountRow {
   count: number;
 }
 
+interface ApkReleaseRow {
+  id: string;
+  version_name: string;
+  file_name: string;
+  blob_url: string;
+  size_bytes: string | number;
+  uploaded_by: string | null;
+  created_at: string;
+}
+
 const ONLINE_THRESHOLD_MS = 20 * 60 * 1000;
 
 function getDevicePresence(device: DeviceRow | null): {
@@ -86,6 +97,9 @@ export default function HomePage() {
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [dailyCounts, setDailyCounts] = useState<DailyCountRow[]>([]);
+  const [jobSummary, setJobSummary] = useState({ total: 0, sent: 0, queued: 0, failed: 0 });
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, pageSize: 25, totalJobs: 0, totalPages: 1 });
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -97,6 +111,11 @@ export default function HomePage() {
   const [newDeviceName, setNewDeviceName] = useState("");
   const [createdDeviceToken, setCreatedDeviceToken] = useState("");
   const [copiedDeviceToken, setCopiedDeviceToken] = useState(false);
+  const [latestApk, setLatestApk] = useState<ApkReleaseRow | null>(null);
+  const [apkVersion, setApkVersion] = useState("0.1.1");
+  const [apkFile, setApkFile] = useState<File | null>(null);
+  const [apkUploading, setApkUploading] = useState(false);
+  const [apkStatus, setApkStatus] = useState("");
 
   const [testApiKey, setTestApiKey] = useState("");
   const [testTo, setTestTo] = useState("");
@@ -192,9 +211,15 @@ export default function HomePage() {
     };
   }, [directJob?.id, unlocked]);
 
-  async function loadOverview() {
+  async function loadOverview(targetPage = page, targetStatus = statusFilter, targetQuery = search) {
     setStatusMsg("Syncing gateway state...");
-    const res = await fetch("/api/admin/overview");
+    const qs = new URLSearchParams({
+      page: String(targetPage),
+      pageSize: "25",
+      status: targetStatus,
+      q: targetQuery.trim(),
+    });
+    const res = await fetch(`/api/admin/overview?${qs.toString()}`);
     if (!res.ok) {
       setUnlocked(false);
       setStatusMsg(`Session expired or unauthorized (${res.status}). Sign in again.`);
@@ -207,7 +232,15 @@ export default function HomePage() {
     }
     setDevices(data.devices ?? []);
     setJobs(data.jobs ?? []);
+    if (data.pagination) {
+      setPagination(data.pagination);
+      setPage(data.pagination.page);
+    }
+    if (data.jobSummary) {
+      setJobSummary(data.jobSummary);
+    }
     setDailyCounts(data.dailyCounts ?? []);
+    setLatestApk(data.latestApk ?? null);
     setUnlocked(true);
     setStatusMsg("");
   }
@@ -273,6 +306,44 @@ export default function HomePage() {
       await loadOverview();
     } else {
       setStatusMsg(data.error ?? "Failed to create device");
+    }
+  }
+
+  async function uploadApk(e: React.FormEvent) {
+    e.preventDefault();
+    if (!apkFile) {
+      setApkStatus("Select an .apk file first.");
+      return;
+    }
+    setApkUploading(true);
+    setApkStatus("Uploading APK to Vercel Blob...");
+    try {
+      const blob = await upload(apkFile.name, apkFile, {
+        access: "public",
+        handleUploadUrl: "/api/admin/apk/upload",
+      });
+      const recRes = await fetch("/api/admin/apk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          versionName: apkVersion.trim() || "0.1.0",
+          fileName: apkFile.name,
+          blobUrl: blob.url,
+          sizeBytes: apkFile.size,
+        }),
+      });
+      if (!recRes.ok) {
+        const err = await recRes.json();
+        setApkStatus(err.error ?? "Upload succeeded, but saving metadata failed.");
+        return;
+      }
+      setApkFile(null);
+      setApkStatus("APK uploaded and published.");
+      await loadOverview();
+    } catch (err) {
+      setApkStatus(err instanceof Error ? err.message : "APK upload failed.");
+    } finally {
+      setApkUploading(false);
     }
   }
 
@@ -364,9 +435,9 @@ export default function HomePage() {
   const remainingWindow = Math.max(0, maxWindow - usedWindow);
   const usedPct = Math.min(100, Math.round((usedWindow / Math.max(1, maxWindow)) * 100));
 
-  const sentCount = jobs.filter((j) => j.status === "SENT" || j.status === "DELIVERED").length;
-  const queuedCount = jobs.filter((j) => j.status === "QUEUED" || j.status === "CLAIMED").length;
-  const failedCount = jobs.filter((j) => j.status === "FAILED" || j.status === "EXPIRED").length;
+  const sentCount = jobSummary.sent;
+  const queuedCount = jobSummary.queued;
+  const failedCount = jobSummary.failed;
 
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -460,58 +531,34 @@ export default function HomePage() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="logo">
-            <IconSend width={18} height={18} />
-          </div>
-          <div>
-            <strong>SMS Gateway</strong>
-            <small>Web console</small>
-          </div>
-        </div>
-
-        <div className="navlabel">WORKSPACE</div>
-        <nav className="nav" aria-label="Console sections">
-          <button className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>
-            <IconHome />
-            Overview
-          </button>
-          <button className={tab === "messages" ? "active" : ""} onClick={() => setTab("messages")}>
-            <IconMessage />
-            Messages
-          </button>
-          <button className={tab === "devices" ? "active" : ""} onClick={() => setTab("devices")}>
-            <IconPhone />
-            Devices
-          </button>
-          <button className={tab === "api" ? "active" : ""} onClick={() => setTab("api")}>
-            <IconCode />
-            API integration
-          </button>
-        </nav>
-
-        <div className="sidebottom">
-          <div className="device-mini">
-            <div className="line">
-              <strong>{unlocked ? (primaryDevice ? primaryDevice.name : "No device") : "Locked"}</strong>
-              {unlocked && <span className={primaryPresence.dotClass} title={primaryPresence.label} />}
-            </div>
-            <small>
-              {!unlocked
-                ? "Unlock to inspect devices"
-                : primaryDevice
-                  ? `${primaryPresence.label} · ${primaryDevice.has_fcm ? "FCM" : "Poll"} · SIM ${primaryDevice.sim_slot ?? "Default"}`
-                  : "Register a device in Devices tab"}
-            </small>
-          </div>
-        </div>
-      </aside>
-
       <main className="main">
         <header className="topbar">
-          <div className="crumb">
-            <b>{tab === "api" ? "API Integration" : tab.charAt(0).toUpperCase() + tab.slice(1)}</b>
+          <div className="topbar-left">
+            <div className="brand-inline">
+              <div className="logo">
+                <IconSend width={16} height={16} />
+              </div>
+              <strong>SMS Gateway</strong>
+            </div>
+
+            <nav className="nav" aria-label="Console sections">
+              <button className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>
+                <IconHome />
+                Overview
+              </button>
+              <button className={tab === "messages" ? "active" : ""} onClick={() => setTab("messages")}>
+                <IconMessage />
+                Messages
+              </button>
+              <button className={tab === "devices" ? "active" : ""} onClick={() => setTab("devices")}>
+                <IconPhone />
+                Devices
+              </button>
+              <button className={tab === "api" ? "active" : ""} onClick={() => setTab("api")}>
+                <IconCode />
+                API integration
+              </button>
+            </nav>
           </div>
 
           <div className="auth-group">
@@ -603,12 +650,12 @@ export default function HomePage() {
                   <div className="stats">
                     <div className="stat">
                       <div className="stathead">
-                        Recent jobs (last 50)
+                        Total jobs
                         <span className="statico">
                           <IconActivity width={15} height={15} />
                         </span>
                       </div>
-                      <div className="value">{jobs.length}</div>
+                      <div className="value">{jobSummary.total}</div>
                     </div>
                     <div className="stat">
                       <div className="stathead">
@@ -830,7 +877,11 @@ export default function HomePage() {
                           className="input"
                           placeholder="Search number or ID"
                           value={search}
-                          onChange={(e) => setSearch(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSearch(val);
+                            void loadOverview(1, statusFilter, val);
+                          }}
                         />
                         <label htmlFor="jobs-status-filter" className="sr-only">
                           Filter by status
@@ -839,7 +890,11 @@ export default function HomePage() {
                           id="jobs-status-filter"
                           className="select"
                           value={statusFilter}
-                          onChange={(e) => setStatusFilter(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setStatusFilter(val);
+                            void loadOverview(1, val, search);
+                          }}
                         >
                           <option value="ALL">All statuses</option>
                           <option value="QUEUED">Queued</option>
@@ -881,6 +936,31 @@ export default function HomePage() {
                         </tbody>
                       </table>
                     </div>
+                    {pagination.totalPages > 1 && (
+                      <div className="pagination">
+                        <span>
+                          Page {pagination.page} of {pagination.totalPages} ({pagination.totalJobs} jobs)
+                        </span>
+                        <div className="pagination-controls">
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={pagination.page <= 1}
+                            onClick={() => void loadOverview(pagination.page - 1)}
+                          >
+                            Previous
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={pagination.page >= pagination.totalPages}
+                            onClick={() => void loadOverview(pagination.page + 1)}
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </section>
                 </>
               )}
@@ -919,6 +999,61 @@ export default function HomePage() {
                           </button>
                         </div>
                       )}
+                    </form>
+
+                    <form className="panel stack" onSubmit={uploadApk}>
+                      <h3>Android APK Release</h3>
+                      {latestApk ? (
+                        <div className="stack" style={{ gap: "6px" }}>
+                          <div className="sub">
+                            Latest: <strong>v{latestApk.version_name}</strong> ({latestApk.file_name} ·{" "}
+                            {(Number(latestApk.size_bytes) / (1024 * 1024)).toFixed(1)} MB)
+                          </div>
+                          <a
+                            className="btn"
+                            href={latestApk.blob_url}
+                            download={latestApk.file_name}
+                            style={{ textDecoration: "none", width: "fit-content" }}
+                          >
+                            Download APK
+                          </a>
+                        </div>
+                      ) : (
+                        <div className="sub">No APK uploaded yet.</div>
+                      )}
+                      <div className="divider" />
+                      <div className="form-row">
+                        <div>
+                          <label htmlFor="apk-version" className="field-label">
+                            Version
+                          </label>
+                          <input
+                            id="apk-version"
+                            className="input"
+                            style={{ width: "100px" }}
+                            placeholder="0.1.1"
+                            value={apkVersion}
+                            onChange={(e) => setApkVersion(e.target.value)}
+                          />
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <label htmlFor="apk-file" className="field-label">
+                            Release APK (.apk)
+                          </label>
+                          <input
+                            id="apk-file"
+                            className="input"
+                            type="file"
+                            accept=".apk,application/vnd.android.package-archive"
+                            style={{ width: "100%", paddingTop: "7px" }}
+                            onChange={(e) => setApkFile(e.target.files?.[0] ?? null)}
+                          />
+                        </div>
+                      </div>
+                      <button className="btn primary" type="submit" disabled={apkUploading || !apkFile}>
+                        {apkUploading ? "Uploading..." : "Upload APK"}
+                      </button>
+                      {apkStatus && <div className="sub">{apkStatus}</div>}
                     </form>
                   </section>
 

@@ -2,10 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateAdmin } from "@/lib/auth";
 import { getPool } from "@/db/pool";
 
+const ALLOWED_STATUSES = new Set([
+  "QUEUED",
+  "CLAIMED",
+  "SENT",
+  "DELIVERED",
+  "FAILED",
+  "EXPIRED",
+]);
+
 export async function GET(req: NextRequest) {
   if (!authenticateAdmin(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const params = req.nextUrl.searchParams;
+  const page = Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1);
+  const pageSize = Math.min(100, Math.max(5, Number.parseInt(params.get("pageSize") ?? "25", 10) || 25));
+  const rawStatus = (params.get("status") ?? "ALL").toUpperCase();
+  const statusFilter = ALLOWED_STATUSES.has(rawStatus) ? rawStatus : null;
+  const queryFilter = params.get("q")?.trim() || null;
+  const offset = (page - 1) * pageSize;
 
   const pool = getPool();
   await pool.query(
@@ -16,7 +33,7 @@ export async function GET(req: NextRequest) {
        AND expires_at <= NOW()`
   );
 
-  const [projectsRes, devicesRes, jobsRes, dailyRes] = await Promise.all([
+  const [projectsRes, devicesRes, jobsRes, countRes, summaryRes, dailyRes, apkRes] = await Promise.all([
     pool.query(
       `SELECT id, name, api_key_prefix, daily_quota, is_active, created_at
        FROM projects
@@ -41,8 +58,27 @@ export async function GET(req: NextRequest) {
               j.attempts, j.error_message, j.created_at, j.sent_at, j.delivered_at
        FROM sms_jobs j
        JOIN projects p ON p.id = j.project_id
+       WHERE ($1::text IS NULL OR j.status = $1)
+         AND ($2::text IS NULL OR j.to_number ILIKE '%' || $2 || '%' OR j.id::text ILIKE '%' || $2 || '%' OR p.name ILIKE '%' || $2 || '%')
        ORDER BY j.created_at DESC
-       LIMIT 50`
+       LIMIT $3 OFFSET $4`,
+      [statusFilter, queryFilter, pageSize, offset]
+    ),
+    pool.query<{ total: number }>(
+      `SELECT COUNT(*)::int AS total
+       FROM sms_jobs j
+       JOIN projects p ON p.id = j.project_id
+       WHERE ($1::text IS NULL OR j.status = $1)
+         AND ($2::text IS NULL OR j.to_number ILIKE '%' || $2 || '%' OR j.id::text ILIKE '%' || $2 || '%' OR p.name ILIKE '%' || $2 || '%')`,
+      [statusFilter, queryFilter]
+    ),
+    pool.query<{ total: number; sent: number; queued: number; failed: number }>(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE status IN ('SENT', 'DELIVERED'))::int AS sent,
+         COUNT(*) FILTER (WHERE status IN ('QUEUED', 'CLAIMED'))::int AS queued,
+         COUNT(*) FILTER (WHERE status IN ('FAILED', 'EXPIRED'))::int AS failed
+       FROM sms_jobs`
     ),
     pool.query(
       `SELECT TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
@@ -52,12 +88,29 @@ export async function GET(req: NextRequest) {
        GROUP BY 1
        ORDER BY 1 ASC`
     ),
+    pool.query(
+      `SELECT id, version_name, file_name, blob_url, size_bytes, uploaded_by, created_at
+       FROM apk_releases
+       ORDER BY created_at DESC
+       LIMIT 1`
+    ),
   ]);
+
+  const totalJobs = countRes.rows[0]?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalJobs / pageSize));
 
   return NextResponse.json({
     projects: projectsRes.rows,
     devices: devicesRes.rows,
     jobs: jobsRes.rows,
+    pagination: {
+      page: Math.min(page, totalPages),
+      pageSize,
+      totalJobs,
+      totalPages,
+    },
+    jobSummary: summaryRes.rows[0] ?? { total: 0, sent: 0, queued: 0, failed: 0 },
     dailyCounts: dailyRes.rows,
+    latestApk: apkRes.rows[0] ?? null,
   });
 }

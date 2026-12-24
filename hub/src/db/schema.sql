@@ -64,3 +64,13 @@ CREATE INDEX IF NOT EXISTS idx_sms_jobs_device_window
 
 CREATE INDEX IF NOT EXISTS idx_sms_jobs_project_created
   ON sms_jobs (project_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS apk_releases (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  version_name TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  blob_url TEXT NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  uploaded_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
