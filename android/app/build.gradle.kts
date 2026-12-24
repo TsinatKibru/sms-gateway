@@ -65,4 +65,5 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.firebase:firebase-messaging-ktx:24.1.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

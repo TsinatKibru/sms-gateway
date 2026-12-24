@@ -2,6 +2,7 @@ package com.smsgateway.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.SpannableStringBuilder
@@ -16,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -24,6 +26,10 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -133,6 +139,7 @@ class MainActivity : AppCompatActivity() {
         fetchFcmTokenIfConfigured()
 
         saveRegisterButton.setOnClickListener { saveAndRegister() }
+        findViewById<Button>(R.id.scanQrButton).setOnClickListener { startQrPairingScan() }
         pollNowButton.setOnClickListener { pollNow() }
         toggleGatewayButton.setOnClickListener { toggleGateway() }
         findViewById<Button>(R.id.activityPollButton).setOnClickListener { pollNow() }
@@ -233,6 +240,97 @@ class MainActivity : AppCompatActivity() {
                 fcmStatusText.text = "Push Unavailable"
                 appendLog("Push token unavailable: ${err.message}", LogLevel.ERROR)
             }
+    }
+
+    private fun startQrPairingScan() {
+        registerStatusText.visibility = View.VISIBLE
+        registerStatusText.setTextColor(ContextCompat.getColor(this, R.color.muted))
+        registerStatusText.text = "Opening QR scanner..."
+
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        val scanner = GmsBarcodeScanning.getClient(this, options)
+        scanner.startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue.orEmpty()
+                handleScannedPairingQr(raw)
+            }
+            .addOnCanceledListener {
+                registerStatusText.text = "QR scan cancelled."
+            }
+            .addOnFailureListener { err ->
+                registerStatusText.setTextColor(ContextCompat.getColor(this, R.color.red))
+                registerStatusText.text = "Scanner unavailable (${err.message}). Enter token manually."
+                appendLog("QR scan failed: ${err.message}", LogLevel.ERROR)
+            }
+    }
+
+    private fun handleScannedPairingQr(raw: String) {
+        val parsed = runCatching { JSONObject(raw) }.getOrNull()
+        val hubUrl = parsed?.optString("hubUrl")?.trim()?.trimEnd('/') ?: ""
+        val pairingCode = parsed?.optString("pairingCode")?.trim() ?: ""
+        val deviceName = parsed?.optString("deviceName")?.trim().orEmpty().ifBlank { "SMS Gateway Device" }
+
+        if (hubUrl.isBlank() || pairingCode.isBlank()) {
+            registerStatusText.setTextColor(ContextCompat.getColor(this, R.color.red))
+            registerStatusText.text = "Invalid pairing QR code."
+            return
+        }
+
+        val uri = runCatching { Uri.parse(hubUrl) }.getOrNull()
+        val host = uri?.host?.lowercase().orEmpty()
+        val isLocalDev = uri?.scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2")
+        val isHttps = uri?.scheme == "https" && host.isNotBlank()
+        if (!isHttps && !isLocalDev) {
+            registerStatusText.setTextColor(ContextCompat.getColor(this, R.color.red))
+            registerStatusText.text = "Rejected untrusted Hub URL ($hubUrl). HTTPS is required."
+            appendLog("Rejected QR with non-HTTPS Hub URL: $hubUrl", LogLevel.ERROR)
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Confirm Device Pairing")
+            .setMessage("Pair \"$deviceName\" with:\n$host")
+            .setPositiveButton("Pair") { _, _ ->
+                redeemPairingCode(hubUrl, pairingCode)
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                registerStatusText.text = "Pairing cancelled."
+            }
+            .show()
+    }
+
+    private fun redeemPairingCode(hubUrl: String, pairingCode: String) {
+        val selectedSim = simOptions.getOrNull(simSpinner.selectedItemPosition)?.first ?: -1
+        saveRegisterButton.isEnabled = false
+        registerStatusText.visibility = View.VISIBLE
+        registerStatusText.setTextColor(ContextCompat.getColor(this, R.color.muted))
+        registerStatusText.text = "Exchanging pairing code..."
+        appendLog("Exchanging pairing code with $hubUrl...", LogLevel.INFO)
+
+        ioExecutor.execute {
+            val result = HubClient.pairDevice(hubUrl, pairingCode, prefs.fcmToken, selectedSim)
+            runOnUiThread {
+                saveRegisterButton.isEnabled = true
+                result.onSuccess { pair ->
+                    prefs.hubUrl = hubUrl
+                    prefs.deviceToken = pair.deviceToken
+                    prefs.simSlot = selectedSim
+                    hubUrlInput.setText(prefs.hubUrl)
+                    deviceTokenInput.setText(prefs.deviceToken)
+                    updateHeroStatus()
+                    PollWorker.schedulePeriodic(this, prefs.gatewayEnabled && prefs.pollingEnabled)
+                    registerStatusText.setTextColor(ContextCompat.getColor(this, R.color.teal))
+                    registerStatusText.text = "Paired \"${pair.deviceName}\" & registered."
+                    appendLog("Paired ${pair.deviceName} with $hubUrl", LogLevel.SUCCESS)
+                }.onFailure { err ->
+                    registerStatusText.setTextColor(ContextCompat.getColor(this, R.color.red))
+                    registerStatusText.text = "Pairing failed: ${err.message}"
+                    appendLog("Pairing failed: ${err.message}", LogLevel.ERROR)
+                }
+            }
+        }
     }
 
     private fun saveAndRegister() {

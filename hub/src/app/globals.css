@@ -807,6 +807,32 @@ select {
   line-height: 1.5;
 }
 
+.qr-panel {
+  margin-bottom: 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+}
+
+.qr-frame {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.qr-meta {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 @container (width < 600px) {
   .table-wrapper table,
   .table-wrapper thead,

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { upload } from "@vercel/blob/client";
+import QRCode from "qrcode";
 import {
   IconAlert,
   IconActivity,
@@ -116,6 +117,14 @@ export default function HomePage() {
   const [apkFile, setApkFile] = useState<File | null>(null);
   const [apkUploading, setApkUploading] = useState(false);
   const [apkStatus, setApkStatus] = useState("");
+  const [pairingSession, setPairingSession] = useState<{
+    deviceId: string;
+    deviceName: string;
+    expiresAt: string;
+    qrDataUrl: string;
+  } | null>(null);
+  const [pairingSecondsLeft, setPairingSecondsLeft] = useState<number>(0);
+  const [pairingLoadingId, setPairingLoadingId] = useState<string | null>(null);
 
   const [testApiKey, setTestApiKey] = useState("");
   const [testTo, setTestTo] = useState("");
@@ -211,6 +220,24 @@ export default function HomePage() {
     };
   }, [directJob?.id, unlocked]);
 
+  useEffect(() => {
+    if (tab !== "devices") {
+      setPairingSession(null);
+      return;
+    }
+    if (!pairingSession) return;
+    const updateCountdown = () => {
+      const secs = Math.max(
+        0,
+        Math.floor((new Date(pairingSession.expiresAt).getTime() - Date.now()) / 1000)
+      );
+      setPairingSecondsLeft(secs);
+    };
+    updateCountdown();
+    const id = setInterval(updateCountdown, 1000);
+    return () => clearInterval(id);
+  }, [tab, pairingSession]);
+
   async function loadOverview(targetPage = page, targetStatus = statusFilter, targetQuery = search) {
     setStatusMsg("Syncing gateway state...");
     const qs = new URLSearchParams({
@@ -304,8 +331,46 @@ export default function HomePage() {
       setCopiedDeviceToken(false);
       setNewDeviceName("");
       await loadOverview();
+      if (data.device?.id) {
+        void startDevicePairing(data.device.id);
+      }
     } else {
       setStatusMsg(data.error ?? "Failed to create device");
+    }
+  }
+
+  async function startDevicePairing(deviceId: string) {
+    setPairingLoadingId(deviceId);
+    try {
+      const res = await fetch(`/api/admin/devices/${deviceId}/pair-code`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(data.error ?? "Failed to generate pairing code");
+        return;
+      }
+      const payload = JSON.stringify({
+        v: 1,
+        hubUrl: apiOrigin,
+        deviceName: data.device.name,
+        pairingCode: data.pairingCode,
+      });
+      const qrDataUrl = await QRCode.toDataURL(payload, {
+        width: 200,
+        margin: 2,
+        errorCorrectionLevel: "M",
+      });
+      setPairingSession({
+        deviceId: data.device.id,
+        deviceName: data.device.name,
+        expiresAt: data.expiresAt,
+        qrDataUrl,
+      });
+    } catch {
+      setStatusMsg("Could not generate pairing QR.");
+    } finally {
+      setPairingLoadingId(null);
     }
   }
 
@@ -1057,6 +1122,62 @@ export default function HomePage() {
                     </form>
                   </section>
 
+                  {pairingSession && (
+                    <section className="panel qr-panel" aria-live="polite">
+                      <div className="qr-frame">
+                        <img
+                          src={pairingSession.qrDataUrl}
+                          alt={`Pairing QR code for ${pairingSession.deviceName}`}
+                          width={200}
+                          height={200}
+                        />
+                      </div>
+                      <div className="qr-meta">
+                        <h3 style={{ margin: 0 }}>Pair phone: {pairingSession.deviceName}</h3>
+                        <div className="sub">
+                          Destination Hub: <strong>{apiOrigin}</strong>
+                        </div>
+                        <div className="sub">
+                          {pairingSecondsLeft > 0 ? (
+                            <>
+                              Single-use code expires in{" "}
+                              <strong>
+                                {Math.floor(pairingSecondsLeft / 60)}:
+                                {String(pairingSecondsLeft % 60).padStart(2, "0")}
+                              </strong>
+                            </>
+                          ) : (
+                            <span style={{ color: "light-dark(#b83c38, #f87171)", fontWeight: 600 }}>
+                              Pairing code expired — generate a new code.
+                            </span>
+                          )}
+                        </div>
+                        <div className="sub">
+                          Open the Android app → <strong>Connect</strong> → <strong>Scan Pairing QR</strong>.
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", marginTop: "4px", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={pairingLoadingId === pairingSession.deviceId}
+                            onClick={() => void startDevicePairing(pairingSession.deviceId)}
+                          >
+                            {pairingLoadingId === pairingSession.deviceId
+                              ? "Generating..."
+                              : "Generate new code"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setPairingSession(null)}
+                          >
+                            Hide QR
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+                  )}
+
                   <section className="panel">
                     <div className="panelhead">
                       <h3>Connected Devices</h3>
@@ -1072,6 +1193,7 @@ export default function HomePage() {
                             <th>Window Usage</th>
                             <th>Wakeup</th>
                             <th>Last Seen</th>
+                            <th>Pair</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1093,6 +1215,16 @@ export default function HomePage() {
                                 </td>
                                 <td data-label="Last Seen">
                                   {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : "Never"}
+                                </td>
+                                <td data-label="Pair">
+                                  <button
+                                    type="button"
+                                    className="btn"
+                                    disabled={pairingLoadingId === d.id}
+                                    onClick={() => void startDevicePairing(d.id)}
+                                  >
+                                    {pairingLoadingId === d.id ? "..." : "Pair phone"}
+                                  </button>
                                 </td>
                               </tr>
                             );

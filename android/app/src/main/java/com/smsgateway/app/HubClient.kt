@@ -23,6 +23,11 @@ data class ClaimResponse(
     val reason: String?
 )
 
+data class PairResponse(
+    val deviceToken: String,
+    val deviceName: String
+)
+
 object HubClient {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
@@ -30,6 +35,40 @@ object HubClient {
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    fun pairDevice(
+        hubUrl: String,
+        pairingCode: String,
+        fcmToken: String?,
+        simSlot: Int
+    ): Result<PairResponse> {
+        val cleanUrl = hubUrl.trimEnd('/')
+        val payload = JSONObject().apply {
+            put("pairingCode", pairingCode)
+            if (!fcmToken.isNullOrBlank()) put("fcmToken", fcmToken)
+            if (simSlot >= 0) put("simSlot", simSlot)
+        }
+
+        val req = Request.Builder()
+            .url("$cleanUrl/api/device/pair")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("HTTP ${resp.code}: $text")
+                }
+                val json = JSONObject(text)
+                val deviceObj = json.optJSONObject("device")
+                PairResponse(
+                    deviceToken = json.getString("deviceToken"),
+                    deviceName = deviceObj?.optString("name") ?: "Android Device"
+                )
+            }
+        }
+    }
 
     fun registerDevice(prefs: Prefs, fcmToken: String? = prefs.fcmToken): Result<String> {
         if (!prefs.isConfigured()) {
